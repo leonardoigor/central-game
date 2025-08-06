@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Teste WebRTC GBA</title>
+    <style>
+        #videoContainer {
+            width: 640px;
+            height: 480px;
+            border: 2px solid #333;
+        }
+        video {
+            width: 100%;
+            height: 100%;
+            background: black;
+        }
+        #connectForm {
+            margin-bottom: 20px;
+        }
+    </style>
+</head>
+<body>
+    <form id="connectForm">
+        <label for="webrtcUrl">URL do WebRTC:</label>
+        <input type="text" id="webrtcUrl" placeholder="ws://localhost:xxxx/sinalizacao" size="40" required />
+        <button type="submit">Conectar</button>
+    </form>
+    <div id="videoContainer">
+        <video id="gbaVideo" autoplay playsinline muted></video>
+    </div>
+    <div style="margin-top:10px;">
+        <strong>Ping Signaling:</strong> <span id="pingSignaling">--</span> ms
+    </div>
+    <script>
+        function startVideo(signalingUrl) {
+            const video = document.getElementById("gbaVideo");
+            const pingDisplay = document.getElementById("pingSignaling");
+            let lastPingSentAt = null;
+            const remoteStream = new MediaStream();
+            video.srcObject = remoteStream;
+
+            const ws = new WebSocket(signalingUrl);
+            let pc = null;
+
+            ws.onopen = () => {
+                console.log("[Signaling] Conectado a", signalingUrl);
+                 pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+                pc.onicecandidate = (event) => {
+                    if (event.candidate) {
+                        ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate }));
+                    }
+                };
+
+                pc.ontrack = (event) => remoteStream.addTrack(event.track);
+
+                pc.onconnectionstatechange = () => {
+                    console.log("[WebRTC] Conexão:", pc.connectionState);
+                };
+
+                // ping
+                setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        lastPingSentAt = performance.now();
+                        ws.send(JSON.stringify({ type: "ping" }));
+                    }
+                }, 5000);
+            };
+
+            ws.onmessage = async ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.type === "pong" && lastPingSentAt !== null) {
+                    const latency = Math.round(performance.now() - lastPingSentAt);
+                    pingDisplay.textContent = latency;
+                    lastPingSentAt = null;
+                }
+                if (message.type === "offer") {
+                    await pc.setRemoteDescription(new RTCSessionDescription(message));
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    ws.send(JSON.stringify(pc.localDescription));
+                } else if (message.type === "candidate") {
+                    await pc.addIceCandidate(message.candidate);
+                }
+            };
+        }
+
+        document.getElementById("connectForm").addEventListener("submit", function (e) {
+            e.preventDefault();
+            const url = document.getElementById("webrtcUrl").value;
+            if (url) {
+                startVideo(url);
+            }
+        });
+    </script>
+</body>
+</html> 

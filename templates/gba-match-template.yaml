@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gba-match-{{MATCH_ID}}
+spec:
+  type: NodePort
+  selector:
+    app: gba-match-{{MATCH_ID}}
+  ports:
+    - name: video
+      protocol: TCP
+      port: 3000
+      targetPort: 3000
+      nodePort: {{NODE_PORT_VIDEO}}
+
+    - name: input
+      protocol: TCP
+      port: 4000
+      targetPort: 4000
+      nodePort: {{NODE_PORT_INPUT}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gba-match-{{MATCH_ID}}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gba-match-{{MATCH_ID}}
+  template:
+    metadata:
+      labels:
+        app: gba-match-{{MATCH_ID}}
+    spec:
+      containers:
+        - name: gba-match
+          image: igormendonca/gba-match:latest
+          ports:
+            - containerPort: 3000
+            - containerPort: 4000

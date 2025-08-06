@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GBA WebRTC Stream</title>
+    <style>
+        #videoContainer {
+            width: 640px;
+            height: 480px;
+            border: 2px solid #333;
+        }
+
+        video {
+            width: 100%;
+            height: 100%;
+            background: black;
+        }
+
+        .gamepad {
+            position: fixed;
+            bottom: 20px;
+            width: 100%;
+            display: grid;
+            grid-template-areas:
+                "..... shoulder ..... ....." "dpad ..... action action" "..... menu ..... .....";
+            gap: 10px;
+            padding: 15px;
+            touch-action: manipulation;
+        }
+
+        .d-pad {
+            grid-area: dpad;
+            display: grid;
+            grid-template:
+                ". up ." "left . right" ". down .";
+            gap: 5px;
+        }
+
+        .action-buttons {
+            grid-area: action;
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+        }
+
+        .menu-buttons {
+            grid-area: menu;
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+        }
+
+        .shoulder-buttons {
+            grid-area: shoulder;
+            display: flex;
+            justify-content: space-around;
+        }
+
+        .btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            background: rgba(255, 255, 255, 0.3);
+            border: 2px solid white;
+            color: white;
+            font-size: 20px;
+            font-weight: bold;
+            touch-action: manipulation;
+            user-select: none;
+        }
+
+        .btn:active {
+            background: rgba(255, 255, 255, 0.7);
+        }
+
+        .btn.a {
+            background: rgba(255, 0, 0, 0.5);
+        }
+
+        .btn.b {
+            background: rgba(0, 0, 255, 0.5);
+        }
+
+        .btn.l,
+        .btn.r {
+            width: 80px;
+            border-radius: 20px;
+        }
+
+        .btn.active {
+            transform: scale(0.9);
+            filter: brightness(1.2);
+        }
+
+        @media (max-width: 768px) {
+            .btn {
+                width: 70px;
+                height: 70px;
+                font-size: 24px;
+            }
+
+            .btn.l,
+            .btn.r {
+                width: 100px;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div id="videoContainer">
+        <video id="gbaVideo" autoplay playsinline muted></video>
+
+        <div class="gamepad">
+            <!-- D-Pad -->
+            <div class="d-pad">
+                <button class="btn up" data-key="UP">↑</button>
+                <button class="btn left" data-key="LEFT">←</button>
+                <button class="btn right" data-key="RIGHT">→</button>
+                <button class="btn down" data-key="DOWN">↓</button>
+            </div>
+
+            <!-- Botões A/B -->
+            <div class="action-buttons">
+                <button class="btn b" data-key="B">B</button>
+                <button class="btn a" data-key="A">A</button>
+            </div>
+
+            <!-- Botões Start/Select -->
+            <div class="menu-buttons">
+                <button class="btn select" data-key="SELECT">Select</button>
+                <button class="btn start" data-key="START">Start</button>
+            </div>
+
+            <!-- Botões L/R -->
+            <div class="shoulder-buttons">
+                <button class="btn l" data-key="L">L</button>
+                <button class="btn r" data-key="R">R</button>
+            </div>
+        </div>
+    </div>
+    <!-- Adicione abaixo do #videoContainer -->
+    <div style="margin-top:10px;">
+        <strong>Ping Signaling:</strong> <span id="pingSignaling">--</span> ms |
+        <strong>Ping Input:</strong> <span id="pingInput">--</span> ms
+    </div>
+
+
+    <script>
+        async function initializeMatch() {
+            const url = "http://localhost:5172"
+            const res = await fetch(url + "/matches/match", { method: "POST" });
+            const match = await res.json();
+
+            console.log("🎮 Match criado:", match);
+
+            setTimeout(() => {
+                startVideo(match.videoUrl);
+                startInput(match.inputUrl);
+            }, 1000 * 10)
+        }
+
+        function startVideo(signalingUrl) {
+            const video = document.getElementById("gbaVideo");
+            const pingDisplay = document.getElementById("pingSignaling");
+            let lastPingSentAt = null;
+            const remoteStream = new MediaStream();
+            video.srcObject = remoteStream;
+
+            const ws = new WebSocket(signalingUrl);
+            let pc = null;
+
+            ws.onopen = () => {
+                console.log("[Signaling] Conectado a", signalingUrl);
+                pc = new RTCPeerConnection();
+
+                pc.onicecandidate = (event) => {
+                    if (event.candidate) {
+                        ws.send(JSON.stringify({ type: 'candidate', candidate: event.candidate }));
+                    }
+                };
+
+                pc.ontrack = (event) => remoteStream.addTrack(event.track);
+
+                pc.onconnectionstatechange = () => {
+                    console.log("[WebRTC] Conexão:", pc.connectionState);
+                };
+
+                // ping
+                setInterval(() => {
+                    if (ws.readyState === WebSocket.OPEN) {
+                        lastPingSentAt = performance.now();
+                        ws.send(JSON.stringify({ type: "ping" }));
+                    }
+                }, 5000);
+            };
+
+            ws.onmessage = async ({ data }) => {
+                const message = JSON.parse(data);
+                if (message.type === "pong" && lastPingSentAt !== null) {
+                    const latency = Math.round(performance.now() - lastPingSentAt);
+                    pingDisplay.textContent = latency;
+                    lastPingSentAt = null;
+                }
+
+                if (message.type === "offer") {
+                    await pc.setRemoteDescription(new RTCSessionDescription(message));
+                    const answer = await pc.createAnswer();
+                    await pc.setLocalDescription(answer);
+                    ws.send(JSON.stringify(pc.localDescription));
+                } else if (message.type === "candidate") {
+                    await pc.addIceCandidate(message.candidate);
+                }
+            };
+        }
+
+        function startInput(inputUrl) {
+            const inputSocket = new WebSocket(inputUrl);
+            const inputPingDisplay = document.getElementById("pingInput");
+            let lastInputPingSentAt = null;
+
+            // ping
+            setInterval(() => {
+                if (inputSocket.readyState === WebSocket.OPEN) {
+                    lastInputPingSentAt = performance.now();
+                    inputSocket.send(JSON.stringify({ type: "ping" }));
+                }
+            }, 5000);
+
+            inputSocket.addEventListener("message", (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === "pong" && lastInputPingSentAt !== null) {
+                    const latency = Math.round(performance.now() - lastInputPingSentAt);
+                    inputPingDisplay.textContent = latency;
+                    lastInputPingSentAt = null;
+                }
+            });
+
+            const keyMap = {
+                'A': 'A', 'B': 'B',
+                'ENTER': 'START', ' ': 'START',
+                'BACKSPACE': 'SELECT', 'SHIFT': 'SELECT',
+                'ARROWUP': 'UP', 'ARROWDOWN': 'DOWN',
+                'ARROWLEFT': 'LEFT', 'ARROWRIGHT': 'RIGHT',
+                'L': 'L', 'R': 'R'
+            };
+
+            document.addEventListener("keydown", (e) => {
+                const key = keyMap[e.key.toUpperCase()] || e.key.toUpperCase();
+                if (key) inputSocket.send(JSON.stringify({ key, action: 'down' }));
+            });
+
+            document.addEventListener("keyup", (e) => {
+                const key = keyMap[e.key.toUpperCase()] || e.key.toUpperCase();
+                if (key) inputSocket.send(JSON.stringify({ key, action: 'up' }));
+            });
+
+            document.querySelectorAll('.btn').forEach(btn => {
+                const key = btn.dataset.key;
+
+                btn.addEventListener('mousedown', () => sendKey(key, 'down'));
+                btn.addEventListener('touchstart', (e) => {
+                    e.preventDefault();
+                    sendKey(key, 'down');
+                });
+
+                btn.addEventListener('mouseup', () => sendKey(key, 'up'));
+                btn.addEventListener('mouseleave', () => sendKey(key, 'up'));
+                btn.addEventListener('touchend', (e) => {
+                    e.preventDefault();
+                    sendKey(key, 'up');
+                });
+            });
+
+            function sendKey(key, action) {
+                const btn = document.querySelector(`[data-key="${key}"]`);
+                if (btn) btn.classList.toggle('active', action === 'down');
+
+                if (inputSocket.readyState === WebSocket.OPEN) {
+                    inputSocket.send(JSON.stringify({ key, action }));
+                }
+            }
+        }
+
+        // Inicia tudo assim que a página carregar
+        window.addEventListener("DOMContentLoaded", initializeMatch);
+    </script>
+</body>
+
+</html>
