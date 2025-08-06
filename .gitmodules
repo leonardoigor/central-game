@@ -1,0 +1,14 @@
+[submodule "gba-stream-client"]
+	path = gba-stream-client
+	url = https://github.com/leonardoigor/gba-stream-client.git
+	branch = main
+
+[submodule "gba-pod"]
+	path = gba-pod
+	url = https://github.com/leonardoigor/gba-pod.git
+	branch = main
+
+[submodule "Gba-Match-Orquestrador"]
+	path = Gba-Match-Orquestrador
+	url = https://github.com/leonardoigor/Gba-Match-Orquestrador.git
+	branch = main
